@@ -10,7 +10,9 @@
     window.location.hostname.endsWith(".trycloudflare.com") ||
     window.location.hostname === "localhost" ||
     window.location.hostname === "127.0.0.1";
-  const explicitApi = new URLSearchParams(window.location.search).get("api");
+  const urlParams = new URLSearchParams(window.location.search);
+  const explicitApi = urlParams.get("api");
+  const hintApi = urlParams.get("hint");
 
   const state = {
     bootstrap: null,
@@ -18,8 +20,9 @@
     queue: null,
     admin: null,
     activeTab: "studio",
-    focusMsgId: new URLSearchParams(window.location.search).get("msg_id"),
+    focusMsgId: urlParams.get("msg_id"),
     pollTimer: null,
+    reconnectTimer: null,
     pendingDrafts: {}, // msg_id -> { mode, profile, trimStart, trimEnd, gifStart, gifDur, thumbTs }
     apiBase: explicitApi ? explicitApi.replace(/\/+$/, "") : (isSameOriginBackend ? "" : null),
   };
@@ -44,6 +47,21 @@
     }
   }
 
+  async function _probeHealthz(baseUrl, timeoutMs = 4000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const r = await fetch(`${baseUrl}/healthz`, { cache: "no-store", signal: ctrl.signal });
+      if (!r.ok) return false;
+      const j = await r.json().catch(() => null);
+      return Boolean(j && j.status === "ok");
+    } catch (_) {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function _fetchEndpointJson(url, headers = {}) {
     const resp = await fetch(url, { cache: "no-store", headers });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -62,27 +80,56 @@
     if (isSameOriginBackend) return "";
     if (state.apiBase && !forceRefresh) return state.apiBase;
 
+    // 1. Fast path: test ?hint= from fresh Telegram button/menu first
+    if (!forceRefresh && hintApi && hintApi.startsWith("https://")) {
+      const cleanHint = hintApi.trim().replace(/\/+$/, "");
+      if (await _probeHealthz(cleanHint, 3500)) {
+        state.apiBase = cleanHint;
+        return cleanHint;
+      }
+    }
+
+    // 2. Discover candidate endpoints (CDN endpoints first to preserve GitHub API quota)
     const ts = Date.now();
-    const candidates = [
-      _fetchEndpointJson(
-        `https://api.github.com/repos/${ENDPOINT_REPO}/contents/endpoint.json?t=${ts}`,
-        { Accept: "application/vnd.github.raw+json" }
-      ),
+    const settled = await Promise.allSettled([
       _fetchEndpointJson(`./endpoint.json?t=${ts}`),
       _fetchEndpointJson(`https://raw.githubusercontent.com/${ENDPOINT_REPO}/main/endpoint.json?t=${ts}`),
-    ];
-
-    const settled = await Promise.allSettled(candidates);
-    const valid = settled
+    ]);
+    let valid = settled
       .filter((r) => r.status === "fulfilled" && r.value && r.value.url)
       .map((r) => r.value)
       .sort((a, b) => b.updated_at - a.updated_at);
 
-    if (!valid.length) {
-      throw new Error("Active worker tunnel URL unavailable. Please try again in a few seconds.");
+    // 3. Fallback to uncached GitHub Contents API if CDN copies didn't verify alive
+    const seen = new Set();
+    for (const item of valid) {
+      if (seen.has(item.url)) continue;
+      seen.add(item.url);
+      if (await _probeHealthz(item.url, 4000)) {
+        state.apiBase = item.url;
+        return item.url;
+      }
     }
-    state.apiBase = valid[0].url;
-    return state.apiBase;
+
+    try {
+      const apiEp = await _fetchEndpointJson(
+        `https://api.github.com/repos/${ENDPOINT_REPO}/contents/endpoint.json?t=${ts}`,
+        { Accept: "application/vnd.github.raw+json" }
+      );
+      if (!seen.has(apiEp.url) && await _probeHealthz(apiEp.url, 4500)) {
+        state.apiBase = apiEp.url;
+        return apiEp.url;
+      }
+      valid.push(apiEp);
+    } catch (_) {}
+
+    if (valid.length && forceRefresh) {
+      throw new Error("Video worker is still starting up. Auto-reconnecting in a few seconds...");
+    }
+    if (valid.length) {
+      throw new Error("Active video worker is offline or restarting. Auto-reconnecting...");
+    }
+    throw new Error("Active worker tunnel URL unavailable. Auto-reconnecting...");
   }
 
   async function api(path, opts = {}, _retried = false) {
@@ -298,12 +345,14 @@
     });
 
     container.querySelectorAll("[data-field]").forEach((inp) => {
-      inp.addEventListener("change", () => {
+      const syncField = () => {
         const mid = Number(inp.dataset.mid);
         const item = state.pending.find((x) => x.msg_id === mid);
         if (!item) return;
         getDraft(item)[inp.dataset.field] = inp.value;
-      });
+      };
+      inp.addEventListener("input", syncField);
+      inp.addEventListener("change", syncField);
     });
 
     container.querySelectorAll(".btn-submit-pending").forEach((btn) => {
@@ -810,22 +859,37 @@
     }
   }
 
+  async function _connectAndLoad() {
+    await refreshBootstrap();
+    await refreshPending();
+    await refreshQueue();
+    if (state.reconnectTimer) {
+      clearInterval(state.reconnectTimer);
+      state.reconnectTimer = null;
+    }
+  }
+
   async function init() {
     bindEvents();
     try {
-      await refreshBootstrap();
-      await refreshPending();
-      await refreshQueue();
+      await _connectAndLoad();
     } catch (err) {
       const hasInitData = Boolean(tg && tg.initData);
       document.getElementById("user-subtitle").textContent = hasInitData
-        ? "Worker unreachable / restarting..."
+        ? "Worker starting — auto-reconnecting..."
         : "Open inside Telegram to authenticate";
       showToast(err.message);
+      if (hasInitData && !state.reconnectTimer) {
+        state.reconnectTimer = setInterval(() => {
+          if (document.hidden || state.bootstrap) return;
+          state.apiBase = null;
+          _connectAndLoad().catch(() => {});
+        }, 5000);
+      }
     }
 
     state.pollTimer = setInterval(() => {
-      if (document.hidden) return;
+      if (document.hidden || !state.bootstrap) return;
       if (state.activeTab === "queue") refreshQueue().catch(() => {});
     }, 3000);
   }
