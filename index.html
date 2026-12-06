@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Video Compressor Studio</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="topbar-title">
+        <span class="logo-dot">🎬</span>
+        <div>
+          <h1>Video Studio</h1>
+          <div id="user-subtitle" class="subtitle">Connecting to Telegram...</div>
+        </div>
+      </div>
+      <div id="hw-pill" class="pill pill-muted">💻 CPU</div>
+    </header>
+
+    <div id="restriction-banner" class="banner banner-danger hidden"></div>
+    <div id="toast" class="toast hidden"></div>
+
+    <main id="view-container" class="content">
+      <!-- STUDIO VIEW -->
+      <section id="tab-studio" class="tab-view active">
+        <div class="card">
+          <div class="card-header">
+            <h2>📥 Pending Chat Videos</h2>
+            <button id="btn-refresh-pending" class="btn-icon" title="Refresh">🔄</button>
+          </div>
+          <p class="hint">Send or forward up to <strong>2 GB</strong> videos in chat, then configure or compress them here.</p>
+          <div id="pending-list" class="stack"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>🌐 Compress Link / Google Drive</h2>
+          </div>
+          <p class="hint">Supports YouTube, TikTok, Instagram, X/Twitter, Facebook, Reddit, and Google Drive.</p>
+          <div class="form-group">
+            <label for="url-input">Video URL</label>
+            <input id="url-input" type="url" placeholder="https://youtube.com/watch?v=... or Google Drive link" autocomplete="off" />
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="url-action">Action</label>
+              <select id="url-action">
+                <option value="compress">Compress / Resize / MP3</option>
+                <option value="trim">Trim Segment</option>
+                <option value="gif">Create GIF</option>
+                <option value="thumb">HD Thumbnail</option>
+              </select>
+            </div>
+            <div class="form-group" id="url-profile-wrap">
+              <label for="url-profile">Preset</label>
+              <select id="url-profile"></select>
+            </div>
+          </div>
+          <div id="url-extra-fields" class="form-row hidden"></div>
+          <button id="btn-submit-url" class="btn btn-primary btn-block">🚀 Download &amp; Process</button>
+        </div>
+      </section>
+
+      <!-- QUEUE VIEW -->
+      <section id="tab-queue" class="tab-view">
+        <div class="card">
+          <div class="card-header">
+            <h2>⚙️ Live Pipeline</h2>
+            <button id="btn-refresh-queue" class="btn-icon" title="Refresh">🔄</button>
+          </div>
+          <div id="queue-active"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2>📋 Waiting Queue</h2>
+            <span id="queue-eta-badge" class="pill pill-muted">ETA: 0s</span>
+          </div>
+          <div id="queue-waiting" class="stack"></div>
+        </div>
+      </section>
+
+      <!-- ACCOUNT VIEW -->
+      <section id="tab-account" class="tab-view">
+        <div class="card">
+          <div class="card-header">
+            <h2>📊 Daily Quota &amp; Stats</h2>
+            <span id="role-badge" class="pill pill-accent">Standard</span>
+          </div>
+          <div id="quota-summary"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2>🎛️ Default Quality</h2>
+          </div>
+          <div class="form-group">
+            <label for="default-quality-select">Default Compression Preset</label>
+            <select id="default-quality-select"></select>
+          </div>
+          <button id="btn-save-settings" class="btn btn-primary btn-block">💾 Save Preference</button>
+        </div>
+      </section>
+
+      <!-- ADMIN VIEW -->
+      <section id="tab-admin" class="tab-view">
+        <div class="card">
+          <div class="card-header">
+            <h2>👑 System &amp; Hardware</h2>
+            <button id="btn-refresh-admin" class="btn-icon" title="Refresh">🔄</button>
+          </div>
+          <div id="admin-stats-grid" class="stats-grid"></div>
+          <div class="btn-group">
+            <button id="btn-hw-cpu" class="btn btn-secondary">💻 Switch CPU (24/7)</button>
+            <button id="btn-hw-gpu" class="btn btn-primary">⚡ Switch GPU (2h)</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2>⚙️ Global User Limits</h2></div>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="adm-daily-limit">Daily Videos (0=∞)</label>
+              <input id="adm-daily-limit" type="number" min="0" step="1" />
+            </div>
+            <div class="form-group">
+              <label for="adm-max-size">Max Size (MB)</label>
+              <input id="adm-max-size" type="number" min="10" step="50" />
+            </div>
+          </div>
+          <div class="btn-group">
+            <button id="btn-save-limits" class="btn btn-primary">💾 Update Limits</button>
+            <button id="btn-reset-quotas" class="btn btn-secondary">🔄 Reset Today's Quotas</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2>📋 Queue Controls</h2></div>
+          <div class="btn-group" style="margin-bottom:10px;">
+            <button id="btn-adm-kill-active" class="btn btn-danger">🛑 Kill Encode</button>
+            <button id="btn-adm-kill-dl" class="btn btn-danger">🛑 Kill Download</button>
+            <button id="btn-adm-clear-q" class="btn btn-secondary">🧹 Clear Waiting</button>
+          </div>
+          <div id="admin-queue-list" class="stack"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2>🚫 Restrictions &amp; VIPs</h2></div>
+          <div class="form-group">
+            <label for="adm-user-target">User ID or @username</label>
+            <input id="adm-user-target" type="text" placeholder="e.g. 123456789 or @username" />
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="adm-restrict-dur">Timed Duration (optional)</label>
+              <input id="adm-restrict-dur" type="text" placeholder="e.g. 30m, 2h, 1d (blank = permanent)" />
+            </div>
+          </div>
+          <div class="chip-row" style="margin-bottom:10px;">
+            <button type="button" class="chip dur-preset" data-dur="10m">⏳ 10m</button>
+            <button type="button" class="chip dur-preset" data-dur="1h">⏳ 1h</button>
+            <button type="button" class="chip dur-preset" data-dur="6h">⏳ 6h</button>
+            <button type="button" class="chip dur-preset" data-dur="24h">⏳ 24h</button>
+            <button type="button" class="chip dur-preset" data-dur="3d">⏳ 3d</button>
+            <button type="button" class="chip dur-preset" data-dur="7d">⏳ 7d</button>
+            <button type="button" class="chip dur-preset" data-dur="14d">⏳ 14d</button>
+            <button type="button" class="chip dur-preset" data-dur="">🔇 Permanent</button>
+          </div>
+          <div class="btn-group">
+            <button id="btn-adm-restrict" class="btn btn-danger">🚫 Restrict</button>
+            <button id="btn-adm-unrestrict" class="btn btn-secondary">✅ Unrestrict</button>
+            <button id="btn-adm-exempt" class="btn btn-primary">⭐ Make VIP</button>
+            <button id="btn-adm-unexempt" class="btn btn-secondary">❌ Remove VIP</button>
+          </div>
+          <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;" />
+          <div class="card-header"><h2>👤 Single-User Custom Limits</h2></div>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="adm-ulim-daily">Daily Videos (0=∞)</label>
+              <input id="adm-ulim-daily" type="number" min="0" step="1" placeholder="Global default" />
+            </div>
+            <div class="form-group">
+              <label for="adm-ulim-size">Max Size (MB)</label>
+              <input id="adm-ulim-size" type="number" min="1" step="50" placeholder="Global default" />
+            </div>
+          </div>
+          <div class="btn-group">
+            <button id="btn-adm-set-ulim" class="btn btn-primary">💾 Set User Limits</button>
+            <button id="btn-adm-clear-ulim" class="btn btn-secondary">🔄 Reset User Limits</button>
+          </div>
+          <div id="admin-user-limits-list" class="stack" style="margin-top:10px;"></div>
+          <div id="admin-lists" class="stack" style="margin-top:12px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2>🏆 Top Users</h2></div>
+          <div id="admin-top-users" class="stack"></div>
+        </div>
+      </section>
+    </main>
+
+    <nav class="tabbar">
+      <button class="tab-btn active" data-tab="studio"><span>🎬</span><small>Studio</small></button>
+      <button class="tab-btn" data-tab="queue"><span>📋</span><small>Queue</small></button>
+      <button class="tab-btn" data-tab="account"><span>👤</span><small>Account</small></button>
+      <button id="nav-admin-btn" class="tab-btn hidden" data-tab="admin"><span>👑</span><small>Admin</small></button>
+    </nav>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
